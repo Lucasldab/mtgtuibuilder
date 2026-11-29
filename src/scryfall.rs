@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 const AGENT: &str = concat!("mtgtuibuilder/", env!("CARGO_PKG_VERSION"));
 const BULK_INDEX: &str = "https://api.scryfall.com/bulk-data";
@@ -107,6 +110,35 @@ pub fn load(refresh: bool, progress: &mut dyn FnMut(&str)) -> Result<CardDb> {
         return Err(anyhow!("card cache is empty -- try --refresh"));
     }
     Ok(CardDb::new(cards))
+}
+
+/// Prices change daily upstream and new sets land every few weeks. A week
+/// keeps both close without an 80 MB download on every start.
+pub const STALE_AFTER: Duration = Duration::from_secs(7 * 86_400);
+
+pub fn is_stale(age: Duration) -> bool {
+    age > STALE_AFTER
+}
+
+/// How long ago the local cache was written.
+pub fn cache_age() -> Option<Duration> {
+    let modified = fs::metadata(cards_path()).ok()?.modified().ok()?;
+    SystemTime::now().duration_since(modified).ok()
+}
+
+/// Rebuilds the cache on a worker thread and sends back the fresh database,
+/// so the UI keeps working on the old one meanwhile. The cache file is
+/// replaced by rename, so nothing ever reads a half-written one.
+pub fn refresh_in_background() -> Receiver<Result<CardDb, String>> {
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        let result = rebuild(&mut |_| {})
+            .and_then(|()| load(false, &mut |_| {}))
+            .map_err(|e| format!("{e:#}"));
+        // A closed receiver just means the UI is gone.
+        let _ = tx.send(result);
+    });
+    rx
 }
 
 /// When the local cache was built, for display.
@@ -239,6 +271,14 @@ fn rebuild(progress: &mut dyn FnMut(&str)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staleness_threshold() {
+        let day = Duration::from_secs(86_400);
+        assert!(!is_stale(day));
+        assert!(!is_stale(STALE_AFTER));
+        assert!(is_stale(STALE_AFTER + day));
+    }
 
     /// Exercises the real cache when one exists. Skipped rather than failed on
     /// a clean machine so `cargo test` works before the first `--refresh`.

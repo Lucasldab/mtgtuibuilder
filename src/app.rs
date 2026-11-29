@@ -6,11 +6,17 @@ use crate::deck::{Board, COMMANDER, Deck, Entry};
 use crate::decklist;
 use crate::edhrec::{self, Suggestion};
 use crate::images::{self, Status};
+use crate::scryfall;
 use crate::stats::{self, Stats};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+/// Enough to walk back a whole editing session; each step is one deck copy,
+/// a few kilobytes at Commander sizes.
+const UNDO_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -65,6 +71,10 @@ pub struct App {
     protocol_id: Option<String>,
     /// Set after a quit attempt with unsaved changes, cleared by any other key.
     confirm_quit: bool,
+    /// Both boards as they were before each change, newest last.
+    undo: Vec<(Vec<Entry>, Vec<Entry>)>,
+    /// A background re-download of stale card data, while one is running.
+    db_refresh: Option<Receiver<Result<CardDb, String>>>,
 }
 
 impl App {
@@ -96,6 +106,8 @@ impl App {
             protocol: None,
             protocol_id: None,
             confirm_quit: false,
+            undo: Vec::new(),
+            db_refresh: None,
         };
         app.refresh();
         app
@@ -177,6 +189,13 @@ impl App {
         if key.code != KeyCode::Char('q') {
             self.confirm_quit = false;
         }
+        if self.mode == Mode::Deck && key.code == KeyCode::Char('u') {
+            self.undo();
+            return;
+        }
+        // Snapshot rather than hooking each edit: any key in any mode that
+        // changes the deck becomes undoable, including ones added later.
+        let before = (self.deck.main.clone(), self.deck.maybe.clone());
         match self.mode {
             Mode::Deck => self.key_deck(key),
             Mode::Search => self.key_search(key),
@@ -186,6 +205,60 @@ impl App {
             Mode::Help => {
                 self.mode = Mode::Deck;
             }
+        }
+        if self.deck.main != before.0 || self.deck.maybe != before.1 {
+            self.undo.push(before);
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    fn undo(&mut self) {
+        match self.undo.pop() {
+            Some((main, maybe)) => {
+                self.deck.main = main;
+                self.deck.maybe = maybe;
+                self.deck.dirty = true;
+                self.refresh();
+                self.status = format!("Undone ({} more)", self.undo.len());
+            }
+            None => self.status = "Nothing to undo".into(),
+        }
+    }
+
+    /// Starts re-downloading card data that has gone stale. The deck stays
+    /// usable on the old data until the new one arrives.
+    pub fn start_db_refresh(&mut self, days_old: u64) {
+        self.db_refresh = Some(scryfall::refresh_in_background());
+        self.status = format!("Card data is {days_old} days old -- updating in the background");
+    }
+
+    /// Swaps in refreshed card data once the background download finishes.
+    pub fn tick_db(&mut self) {
+        let Some(rx) = &self.db_refresh else {
+            return;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("worker stopped".into()),
+        };
+        self.db_refresh = None;
+        match outcome {
+            Ok(db) => {
+                self.db = db;
+                // Printing ids can change, so the art is looked up again.
+                self.protocol = None;
+                self.protocol_id = None;
+                self.refresh();
+                let stamp = scryfall::cache_stamp().unwrap_or_default();
+                self.status = format!(
+                    "Card data updated -- prices from {}",
+                    &stamp[..stamp.len().min(10)]
+                );
+            }
+            Err(e) => self.status = format!("Card data refresh failed, still on old data: {e}"),
         }
     }
 
@@ -665,6 +738,40 @@ mod tests {
 
     fn press(app: &mut App, c: char) {
         app.on_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+
+    #[test]
+    fn undo_restores_a_removed_entry() {
+        let mut app = app_with("4x Forest [Lands]\n1x Sol Ring [Ramp]\n");
+        let before = app.deck.main.clone();
+        press(&mut app, 'd');
+        assert_ne!(app.deck.main, before);
+        press(&mut app, 'u');
+        assert_eq!(app.deck.main, before);
+    }
+
+    #[test]
+    fn undo_steps_back_one_change_at_a_time() {
+        let mut app = app_with("1x Sol Ring [Ramp]\n");
+        press(&mut app, '+');
+        press(&mut app, '+');
+        press(&mut app, 'u');
+        assert_eq!(app.deck.main[0].qty, 2);
+        press(&mut app, 'u');
+        assert_eq!(app.deck.main[0].qty, 1);
+        // Nothing left: undo is a no-op, not a crash.
+        press(&mut app, 'u');
+        assert_eq!(app.deck.main[0].qty, 1);
+    }
+
+    #[test]
+    fn moving_the_cursor_is_not_an_undo_step() {
+        let mut app = app_with("1x Sol Ring [Ramp]\n1x Forest [Lands]\n");
+        press(&mut app, '+');
+        press(&mut app, 'j');
+        press(&mut app, 'k');
+        press(&mut app, 'u');
+        assert_eq!(app.deck.main.iter().map(|e| e.qty).sum::<u32>(), 2);
     }
 
     #[test]

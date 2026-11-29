@@ -643,6 +643,7 @@ fn draw_help(f: &mut Frame) {
         ("/ or a", "search and add a card"),
         ("+ / -", "change quantity"),
         ("d", "remove card"),
+        ("u", "undo last change"),
         ("m", "move to the other board"),
         ("c", "set category"),
         ("C", "set as commander"),

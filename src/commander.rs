@@ -44,6 +44,9 @@ pub fn validate(deck: &Deck, db: &CardDb) -> Vec<Issue> {
     // Colour identity is the union across partners, so it is derived before
     // the per-card checks below.
     let mut identity: Vec<String> = Vec::new();
+    // An unknown commander has no identity to check against; checking anyway
+    // would report every coloured card as outside a colourless identity.
+    let mut unknown_commander = false;
     match commanders.len() {
         0 => issues.push(Issue::warn(
             "No commander set -- tag a card with the Commander category (c)",
@@ -67,7 +70,13 @@ pub fn validate(deck: &Deck, db: &CardDb) -> Vec<Issue> {
                             }
                         }
                     }
-                    None => issues.push(Issue::error(format!("Unknown commander: {}", e.name))),
+                    None => {
+                        unknown_commander = true;
+                        issues.push(Issue::error(format!(
+                            "Unknown commander: {} -- card data may predate it (--refresh)",
+                            e.name
+                        )));
+                    }
                 }
             }
             if commanders.len() == 2 {
@@ -94,7 +103,10 @@ pub fn validate(deck: &Deck, db: &CardDb) -> Vec<Issue> {
 
     for e in &deck.main {
         let Some(card) = db.get(&e.name) else {
-            issues.push(Issue::error(format!("Unknown card: {}", e.name)));
+            // The commander was already reported above.
+            if e.category.as_deref() != Some(COMMANDER) {
+                issues.push(Issue::error(format!("Unknown card: {}", e.name)));
+            }
             continue;
         };
 
@@ -113,7 +125,7 @@ pub fn validate(deck: &Deck, db: &CardDb) -> Vec<Issue> {
         }
 
         // Only meaningful once a commander has fixed the identity.
-        if !identity.is_empty() || !commanders.is_empty() {
+        if !unknown_commander && !commanders.is_empty() {
             let outside: Vec<&str> = card
                 .color_identity
                 .iter()
@@ -238,6 +250,19 @@ mod tests {
     fn flags_unknown_card() {
         let deck = decklist::parse("1x Definitely Not A Real Card\n");
         assert!(has(&validate(&deck, &db()), "Unknown card"));
+    }
+
+    #[test]
+    fn unknown_commander_is_one_issue_not_a_cascade() {
+        // A commander newer than the card data must not turn every coloured
+        // card into a false "outside colour identity" error.
+        let deck = decklist::parse(
+            "1x Brand New Commander [Commander]\n1x Lightning Bolt\n1x Goblin Guide\n",
+        );
+        let issues = validate(&deck, &db());
+        assert!(has(&issues, "Unknown commander"));
+        assert!(!has(&issues, "outside colour identity"));
+        assert!(!has(&issues, "Unknown card: Brand New Commander"));
     }
 
     #[test]

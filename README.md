@@ -41,7 +41,9 @@ onto your `PATH`.
 
 The first run downloads Scryfall's `default_cards` bulk file (~80 MB
 compressed) and caches the trimmed copy in `~/.cache/mtgtuibuilder/`. Later
-runs start from the cache.
+runs start from the cache. Once it is more than a week old, the app opens on
+the old copy and re-downloads in the background, then switches over, so new
+sets and current prices arrive without a restart.
 
 ```sh
 mtgtuibuilder                  # scratch deck
@@ -60,6 +62,7 @@ mtgtuibuilder --doctor         # what the image preview will do in this terminal
 | `/` or `a` | search and add a card |
 | `+` / `-` | change quantity |
 | `d` | remove card |
+| `u` | undo the last change to the deck |
 | `m` | move to the other board |
 | `c` | set category |
 | `C` | set as commander |

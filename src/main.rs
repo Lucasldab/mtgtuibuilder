@@ -96,6 +96,9 @@ fn main() -> Result<()> {
     if let Some(stamp) = scryfall::cache_stamp() {
         app.status = format!("prices from {}", &stamp[..stamp.len().min(10)]);
     }
+    if !refresh && let Some(age) = scryfall::cache_age().filter(|a| scryfall::is_stale(*a)) {
+        app.start_db_refresh(age.as_secs() / 86_400);
+    }
 
     let mut terminal = setup()?;
     let result = run(&mut terminal, &mut app);
@@ -300,6 +303,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> 
     let mut last_key = Instant::now() - IMAGE_SETTLE;
     loop {
         let rested = last_key.elapsed();
+        app.tick_db();
         app.tick_images(rested >= IMAGE_SETTLE);
         app.tick_suggestions();
         terminal.draw(|f| ui::draw(f, app))?;

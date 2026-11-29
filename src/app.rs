@@ -527,14 +527,24 @@ impl App {
         (!printing.id.is_empty()).then(|| printing.id.clone())
     }
 
+    /// True while the shown card's art is on the loader's thread, so the
+    /// event loop can wake soon enough to draw it when it lands.
+    pub fn image_pending(&self) -> bool {
+        (self.preview || self.mode == Mode::Suggest) && self.image_status() == Some(Status::Loading)
+    }
+
     /// Status of the selected card's image, for the placeholder text.
     pub fn image_status(&self) -> Option<Status> {
         self.loader.status(&self.selected_image_id()?)
     }
 
-    /// Requests and installs the selected card's image. Called once per frame;
-    /// everything slow happens on the loader's thread.
-    pub fn tick_images(&mut self) {
+    /// Requests and installs the selected card's image. Called once per frame.
+    ///
+    /// `settled` is false while keys are still arriving. Building a protocol
+    /// resizes, encodes and transmits the image on this thread, so doing it
+    /// for every card the cursor passes makes held-key scrolling crawl; the
+    /// art for a new card waits until the cursor rests instead.
+    pub fn tick_images(&mut self, settled: bool) {
         // The suggestions pane always shows art; elsewhere it is opt-in.
         if !self.preview && self.mode != Mode::Suggest {
             return;
@@ -544,6 +554,12 @@ impl App {
             self.protocol_id = None;
             return;
         };
+        if self.protocol_id.as_deref() != Some(id.as_str()) && !settled {
+            // Clear the old art now so it never sits beside the wrong card.
+            self.protocol = None;
+            self.protocol_id = None;
+            return;
+        }
         self.loader.request(&id);
         self.loader.poll();
 
@@ -824,9 +840,22 @@ mod tests {
     }
 
     #[test]
+    fn tick_waits_for_the_cursor_to_settle() {
+        let mut app = app_with("1x Sol Ring [Ramp]\n");
+        press(&mut app, 'i');
+        app.tick_images(false);
+        assert!(
+            app.loader.status("ltc-292").is_none(),
+            "fetched while the cursor was still moving"
+        );
+        app.tick_images(true);
+        assert!(app.loader.status("ltc-292").is_some());
+    }
+
+    #[test]
     fn tick_is_a_no_op_while_the_preview_is_off() {
         let mut app = app_with("1x Sol Ring [Ramp]\n");
-        app.tick_images();
+        app.tick_images(true);
         assert!(
             app.loader.status("ltc-292").is_none(),
             "fetched with preview off"

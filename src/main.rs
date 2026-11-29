@@ -26,7 +26,7 @@ use ratatui_image::FontSize;
 use ratatui_image::picker::{Picker, ProtocolType};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HELP: &str = "\
 mtgtuibuilder -- terminal Magic deck builder
@@ -292,19 +292,39 @@ fn restore(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> 
     Ok(())
 }
 
+/// How long the cursor must rest before the selected card's art is drawn.
+/// Longer than a held key's repeat interval, short enough to feel immediate.
+const IMAGE_SETTLE: Duration = Duration::from_millis(120);
+
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> Result<()> {
+    let mut last_key = Instant::now() - IMAGE_SETTLE;
     loop {
-        app.tick_images();
+        let rested = last_key.elapsed();
+        app.tick_images(rested >= IMAGE_SETTLE);
         app.tick_suggestions();
         terminal.draw(|f| ui::draw(f, app))?;
 
-        // Poll rather than block so a resize repaints promptly.
-        if event::poll(Duration::from_millis(250))? {
+        // Poll rather than block so a resize repaints promptly, and wake
+        // when the cursor settles so the art appears without another key.
+        let wait = if rested < IMAGE_SETTLE {
+            IMAGE_SETTLE - rested
+        } else if app.image_pending() {
+            Duration::from_millis(20)
+        } else {
+            Duration::from_millis(250)
+        };
+        if !event::poll(wait)? {
+            continue;
+        }
+        // Handle everything already queued before repainting: a held key
+        // then moves several rows per frame instead of one.
+        loop {
             match event::read()? {
                 Event::Key(key) => {
                     // Windows terminals emit both press and release.
                     if key.kind == KeyEventKind::Press {
                         app.on_key(key);
+                        last_key = Instant::now();
                     }
                 }
                 // Coming back into view: anything transmitted while hidden may
@@ -312,9 +332,12 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> 
                 Event::FocusGained => app.invalidate_image(),
                 _ => {}
             }
-        }
-        if app.quit {
-            return Ok(());
+            if app.quit {
+                return Ok(());
+            }
+            if !event::poll(Duration::ZERO)? {
+                break;
+            }
         }
     }
 }

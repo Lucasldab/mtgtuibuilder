@@ -267,6 +267,8 @@ fn draw_image(f: &mut Frame, app: &mut App, inner: Rect) {
             Some(crate::images::Status::Loading) => "loading…",
             Some(crate::images::Status::Failed) => "image unavailable",
             Some(crate::images::Status::Ready) => "decoding…",
+            // Not requested yet: the cursor is still moving.
+            None if app.selected_image_id().is_some() => "…",
             None => "no card selected",
         }
     };

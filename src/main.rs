@@ -127,7 +127,6 @@ fn build_picker() -> Picker {
     let chosen = choose_protocol(
         picker.protocol_type(),
         std::env::var("MTGTUI_IMAGE_PROTOCOL").ok().as_deref(),
-        std::env::var_os("TMUX").is_some(),
         kitty_from_env(),
     );
     picker.set_protocol_type(chosen);
@@ -144,12 +143,7 @@ fn build_picker() -> Picker {
 /// works under tmux and is kept there.
 ///
 /// Halfblocks remain the fallback for terminals with no graphics protocol.
-fn choose_protocol(
-    detected: ProtocolType,
-    forced: Option<&str>,
-    in_tmux: bool,
-    kitty_env: bool,
-) -> ProtocolType {
+fn choose_protocol(detected: ProtocolType, forced: Option<&str>, kitty_env: bool) -> ProtocolType {
     if let Some(f) = forced {
         match f.to_lowercase().as_str() {
             "kitty" => return ProtocolType::Kitty,
@@ -159,9 +153,6 @@ fn choose_protocol(
             _ => {}
         }
     }
-    // ratatui-image emits one kitty placeholder per cell (upstream PR #201),
-    // which survives tmux, so being inside tmux no longer forces a downgrade.
-    let _ = in_tmux;
     if matches!(detected, ProtocolType::Halfblocks) && kitty_env {
         return ProtocolType::Kitty;
     }
@@ -351,31 +342,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kitty_is_kept_under_tmux() {
-        // ratatui-image emits per-cell placeholders, which do survive tmux --
-        // so tmux no longer forces a downgrade.
+    fn kitty_env_upgrades_halfblocks() {
         assert_eq!(
-            choose_protocol(ProtocolType::Halfblocks, None, true, true),
+            choose_protocol(ProtocolType::Halfblocks, None, true),
             ProtocolType::Kitty
         );
     }
 
     #[test]
-    fn kitty_is_used_outside_tmux() {
+    fn override_beats_detection() {
         assert_eq!(
-            choose_protocol(ProtocolType::Halfblocks, None, false, true),
-            ProtocolType::Kitty
-        );
-    }
-
-    #[test]
-    fn override_beats_the_tmux_default() {
-        assert_eq!(
-            choose_protocol(ProtocolType::Halfblocks, Some("kitty"), true, true),
+            choose_protocol(ProtocolType::Halfblocks, Some("kitty"), true),
             ProtocolType::Kitty
         );
         assert_eq!(
-            choose_protocol(ProtocolType::Kitty, Some("halfblocks"), false, true),
+            choose_protocol(ProtocolType::Kitty, Some("halfblocks"), true),
             ProtocolType::Halfblocks
         );
     }
@@ -383,7 +364,7 @@ mod tests {
     #[test]
     fn unknown_override_is_ignored() {
         assert_eq!(
-            choose_protocol(ProtocolType::Sixel, Some("nonsense"), false, false),
+            choose_protocol(ProtocolType::Sixel, Some("nonsense"), false),
             ProtocolType::Sixel
         );
     }
@@ -391,7 +372,7 @@ mod tests {
     #[test]
     fn detection_is_kept_when_nothing_applies() {
         assert_eq!(
-            choose_protocol(ProtocolType::Iterm2, None, false, false),
+            choose_protocol(ProtocolType::Iterm2, None, false),
             ProtocolType::Iterm2
         );
     }

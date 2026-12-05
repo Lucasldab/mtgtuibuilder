@@ -90,15 +90,10 @@ impl Card {
 
     /// Coloured mana symbols in the cost, hybrids counted for both halves.
     pub fn pips(&self) -> Vec<char> {
-        let mut out = Vec::new();
-        for sym in self.mana_cost.split('{') {
-            for c in sym.chars() {
-                if matches!(c, 'W' | 'U' | 'B' | 'R' | 'G') {
-                    out.push(c);
-                }
-            }
-        }
-        out
+        self.mana_cost
+            .chars()
+            .filter(|c| matches!(c, 'W' | 'U' | 'B' | 'R' | 'G'))
+            .collect()
     }
 }
 

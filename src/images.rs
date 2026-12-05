@@ -15,7 +15,7 @@ use image::DynamicImage;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 const AGENT: &str = concat!("mtgtuibuilder/", env!("CARGO_PKG_VERSION"));
@@ -76,26 +76,21 @@ impl Loader {
     /// the caller knows to rebuild its render protocol.
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        loop {
-            match self.replies.try_recv() {
-                Ok((id, Some(img))) => {
-                    self.status.insert(id.clone(), Status::Ready);
-                    self.images.insert(id.clone(), img);
-                    self.resident.push_back(id);
-                    while self.resident.len() > MAX_RESIDENT {
-                        if let Some(old) = self.resident.pop_front() {
-                            self.images.remove(&old);
-                            // Dropping the status too lets it reload from disk.
-                            self.status.remove(&old);
-                        }
-                    }
-                    changed = true;
+        while let Ok((id, decoded)) = self.replies.try_recv() {
+            changed = true;
+            let Some(img) = decoded else {
+                self.status.insert(id, Status::Failed);
+                continue;
+            };
+            self.status.insert(id.clone(), Status::Ready);
+            self.images.insert(id.clone(), img);
+            self.resident.push_back(id);
+            while self.resident.len() > MAX_RESIDENT {
+                if let Some(old) = self.resident.pop_front() {
+                    self.images.remove(&old);
+                    // Dropping the status too lets it reload from disk.
+                    self.status.remove(&old);
                 }
-                Ok((id, None)) => {
-                    self.status.insert(id, Status::Failed);
-                    changed = true;
-                }
-                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
         changed

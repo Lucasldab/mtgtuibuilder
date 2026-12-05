@@ -165,14 +165,9 @@ impl App {
                 self.cursor = pos as usize;
                 return;
             }
-            if pos == 0 || pos == len - 1 {
-                // Nothing selectable in this direction; stay put.
-                if delta > 0 && pos == len - 1 {
-                    break;
-                }
-                if delta < 0 && pos == 0 {
-                    break;
-                }
+            // Nothing selectable in this direction; stay put.
+            if (delta > 0 && pos == len - 1) || (delta < 0 && pos == 0) {
+                break;
             }
         }
     }
@@ -249,8 +244,7 @@ impl App {
             Ok(db) => {
                 self.db = db;
                 // Printing ids can change, so the art is looked up again.
-                self.protocol = None;
-                self.protocol_id = None;
+                self.invalidate_image();
                 self.refresh();
                 let stamp = scryfall::cache_stamp().unwrap_or_default();
                 self.status = format!(
@@ -359,8 +353,7 @@ impl App {
                 if !self.preview {
                     // Drop the encoded image so the protocol cannot repaint
                     // over the pane that replaced it.
-                    self.protocol = None;
-                    self.protocol_id = None;
+                    self.invalidate_image();
                 } else if self.picker.is_none() {
                     self.status = "No image protocol -- terminal has no graphics support".into();
                 }
@@ -623,14 +616,12 @@ impl App {
             return;
         }
         let Some(id) = self.selected_image_id() else {
-            self.protocol = None;
-            self.protocol_id = None;
+            self.invalidate_image();
             return;
         };
         if self.protocol_id.as_deref() != Some(id.as_str()) && !settled {
             // Clear the old art now so it never sits beside the wrong card.
-            self.protocol = None;
-            self.protocol_id = None;
+            self.invalidate_image();
             return;
         }
         self.loader.request(&id);
@@ -656,10 +647,7 @@ impl App {
                 self.protocol = Some(picker.new_resize_protocol(img.clone()));
                 self.protocol_id = Some(id);
             }
-            _ => {
-                self.protocol = None;
-                self.protocol_id = None;
-            }
+            _ => self.invalidate_image(),
         }
     }
 

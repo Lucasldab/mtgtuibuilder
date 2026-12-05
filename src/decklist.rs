@@ -63,12 +63,9 @@ fn parse_line(line: &str) -> Option<Entry> {
     // Archidekt marks the commander's category as `Commander{top}`, and allows
     // several comma-separated categories per card; the first one wins here.
     let category = category.map(|c| {
-        c.split('{')
+        c.split(['{', ','])
             .next()
-            .unwrap_or(&c)
-            .split(',')
-            .next()
-            .unwrap_or(&c)
+            .unwrap_or_default()
             .trim()
             .to_string()
     });

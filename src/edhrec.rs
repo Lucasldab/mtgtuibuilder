@@ -11,7 +11,7 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 const AGENT: &str = concat!(
@@ -207,15 +207,11 @@ impl Loader {
 
     /// Returns a finished fetch, if one has arrived.
     pub fn poll(&mut self) -> Option<(String, Result<Vec<Suggestion>, String>)> {
-        match self.replies.try_recv() {
-            Ok(reply) => {
-                if self.pending.as_deref() == Some(reply.0.as_str()) {
-                    self.pending = None;
-                }
-                Some(reply)
-            }
-            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+        let reply = self.replies.try_recv().ok()?;
+        if self.pending.as_deref() == Some(reply.0.as_str()) {
+            self.pending = None;
         }
+        Some(reply)
     }
 }
 

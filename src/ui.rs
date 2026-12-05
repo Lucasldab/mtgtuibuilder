@@ -3,6 +3,7 @@
 use crate::app::{App, Mode, Row};
 use crate::commander::Severity;
 use crate::deck::Board;
+use crate::images::Status;
 use crate::stats::{CURVE_BUCKETS, pip_order};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -264,9 +265,9 @@ fn draw_image(f: &mut Frame, app: &mut App, inner: Rect) {
         "no graphics protocol"
     } else {
         match app.image_status() {
-            Some(crate::images::Status::Loading) => "loading…",
-            Some(crate::images::Status::Failed) => "image unavailable",
-            Some(crate::images::Status::Ready) => "decoding…",
+            Some(Status::Loading) => "loading…",
+            Some(Status::Failed) => "image unavailable",
+            Some(Status::Ready) => "decoding…",
             // Not requested yet: the cursor is still moving.
             None if app.selected_image_id().is_some() => "…",
             None => "no card selected",
@@ -701,12 +702,11 @@ fn centered(pct_x: u16, pct_y: u16, area: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::tests_support::render_to_string as render;
     use crate::app::App;
     use crate::card::{Card, Printing};
     use crate::decklist;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crossterm::event::{KeyCode, KeyEvent};
 
     fn db() -> crate::card::CardDb {
         let mk = |name: &str, cost: &str, cmc: f32, tl: &str, id: &[&str], eur: f64| Card {
@@ -737,22 +737,6 @@ mod tests {
             mk("Sol Ring", "{1}", 1.0, "Artifact", &[], 1.50),
             mk("Forest", "", 0.0, "Basic Land — Forest", &["G"], 0.10),
         ])
-    }
-
-    /// Renders the whole frame to an in-memory buffer -- the only way to
-    /// exercise the UI without a TTY.
-    fn render(app: &mut App, w: u16, h: u16) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| draw(f, app)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let mut out = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                out.push_str(buf[(x, y)].symbol());
-            }
-            out.push('\n');
-        }
-        out
     }
 
     #[test]
@@ -879,7 +863,6 @@ mod tests {
         }
     }
 
-    use crossterm::event::{KeyCode, KeyEvent};
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::from(code)
     }
@@ -924,6 +907,8 @@ mod tests_support {
         crate::scryfall::load(false, &mut |_| {}).ok()
     }
 
+    /// Renders the whole frame to an in-memory buffer -- the only way to
+    /// exercise the UI without a TTY.
     pub fn render_to_string(app: &mut App, w: u16, h: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal.draw(|f| super::draw(f, app)).unwrap();
